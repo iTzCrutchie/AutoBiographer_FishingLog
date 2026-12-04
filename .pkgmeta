@@ -1,0 +1,4 @@
+package-as: AutoBiographer_FishingLog
+ignore:
+  - Media/*.png
+  - Tests

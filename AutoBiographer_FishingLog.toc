@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: AutoBiographer: Fishing Log
+## Notes: Fishing milestones and stories from The Fishing Log.
+## Version: 0.1.1
+## Dependencies: AutoBiographer, AutoBiographer_StoryWeaver, TheFishingLog
+## SavedVariables: AutoBiographer_FishingLogDB
+## IconTexture: Interface\AddOns\AutoBiographer_FishingLog\Media\icon
+
+Core\Init.lua
+Core\Utils.lua
+Modules\FishingLogHook.lua
+Modules\AutoBiographerHook.lua
+Modules\StoryWeaverHook.lua
+Core\Core.lua
