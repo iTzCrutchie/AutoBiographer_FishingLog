@@ -4,7 +4,7 @@
 - Change event titles to show that it is a Fishing Log event with searchable keywords in Autobiographer
 - Change the way the story is weaved or written in autobiographer
 
-**The events should not go away but instead will jsut be rewritten to be a little cleaner. I recommend making a backup of your Saved Variables just in case though. I tested this on my playthrough and it did not erase any events**
+**The events should not go away but instead will just be rewritten to be a little cleaner. I recommend making a backup of your Saved Variables just in case though. I tested this on my playthrough and it did not erase any events**
 
 ## Added
 - `/abfl purge` and `/abfl purge confirm` to cleanly remove synced Fishing Log entries from AutoBiographer without touching native or user-created events.
