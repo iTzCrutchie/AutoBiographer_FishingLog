@@ -2,4 +2,4 @@
 /Media/*.png
 /Media/*.jpg
 /Modules/Template.lua
-/Tests
+Tests/
