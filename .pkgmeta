@@ -1,4 +1,17 @@
 package-as: AutoBiographer_FishingLog
+
+manual-changelog:  
+  filename: CHANGELOG.md  
+  markup-type: markdown
+
 ignore:
+  - README.md
+  - CHANGELOG.md
+  - AGENTS.md
+  - .gitignore
+  - .github
+  - .gitattributes
+  - Modules/Template.lua
   - Media/*.png
-  - Tests
+  - Media/*.jpg
+  - Media/*.webp
