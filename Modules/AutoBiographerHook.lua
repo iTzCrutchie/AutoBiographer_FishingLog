@@ -168,6 +168,7 @@ function Writer:Describe(entry, variation, compact)
     local index = variation or (ns.Seed(ns.ID(entry.id, entry.at)) % #choices + 1)
     local text = choices[(index - 1) % #choices + 1]:gsub("{(%w+)}", function(key) return fields[key] or "" end)
     if kind == "record" and entry.king and not compact then text = text .. " That made me King of the Spot." end
+    if entry.milestones and entry.milestones.pb and kind ~= "personal" then text = text .. " A personal best, too." end
     return compact and ns.Clip(text, 175) or text
 end
 function Writer:Detail(event)
@@ -179,16 +180,204 @@ function Writer:Detail(event)
     entry.id, entry.category = meta.ID, ns.Text(meta.Category) or entry.category
     return entry
 end
-function Writer:Rewrite()
-    local rewritten = 0
-    for _, event in ipairs(self:Events() or {}) do
-        local detail = self:Detail(event)
-        if detail then
-            local text = self:Describe(detail)
-            if event.Text ~= text then event.Text = text; rewritten = rewritten + 1 end
-            event.ABFL.ProseVersion = 2
+function Writer:CatchKey(entry)
+    local kind = self:Kind(entry)
+    if kind ~= "record" and kind ~= "personal" and kind ~= "specimen" then return nil end
+    local at, weight = ns.Number(entry.at), ns.Number(entry.weight)
+    local fish, spot = ns.Text(entry.fish), ns.Text(entry.spot)
+    if not at or at <= 0 or not weight or weight <= 0 or not fish or not spot or spot == "unknown waters" then return nil end
+    return ns.ID("catch-milestones", at, fish, spot, weight)
+end
+function Writer:IDs(entry)
+    return type(entry.aliases) == "table" and entry.aliases or { entry.id }
+end
+function Writer:Merge(entries)
+    local members, seen = {}, {}
+    for _, entry in ipairs(entries) do
+        for _, member in ipairs(type(entry.members) == "table" and entry.members or { entry }) do
+            if ns.Read(member.id, "string") and not seen[member.id] then
+                seen[member.id] = true; members[#members + 1] = ns.Copy(member)
+            end
         end
     end
+    local function Rank(entry)
+        local kind = self:Kind(entry)
+        if kind == "record" then return entry.record == "season" and 4 or 5 end
+        return kind == "specimen" and 3 or (kind == "personal" and 2 or 1)
+    end
+    table.sort(members, function(a,b)
+        if Rank(a) ~= Rank(b) then return Rank(a) > Rank(b) end
+        return a.id < b.id
+    end)
+    if #members == 1 then return members[1] end
+    local combined = ns.Copy(members[1])
+    combined.members, combined.aliases, combined.milestones = members, {}, {}
+    for _, member in ipairs(members) do
+        combined.aliases[#combined.aliases + 1] = member.id
+        local kind = self:Kind(member)
+        if kind == "record" then combined.milestones[member.record == "season" and "season" or "spot"] = true
+        elseif kind == "personal" then combined.milestones.pb = true end
+        if kind == "species" then combined.milestones.species = true end
+        if member.specimen then combined.milestones.specimen = true; combined.specimen = true end
+    end
+    return combined
+end
+function Writer:Group(entries, includeAll)
+    local groups, order, origins, cards, weights, archives = {}, {}, {}, {}, {}, {}
+    local function Origin(entry)
+        if ns.Number(entry.at) and entry.at > 0 and ns.Read(entry.fish, "string") and ns.Read(entry.spot, "string") then
+            return ns.ID(entry.at, entry.fish, entry.spot)
+        end
+    end
+    for _, entry in ipairs(entries) do
+        if ns.Read(entry, "table") and ns.Read(entry.id, "string") and (includeAll or (ns.db.filters[entry.category] and self:Eligible(entry))) then
+            local key = self:CatchKey(entry) or ns.ID("entry", entry.id)
+            if not groups[key] then groups[key] = {}; order[#order + 1] = key end
+            groups[key][#groups[key] + 1] = entry
+            local origin = Origin(entry)
+            if origin and self:CatchKey(entry) then
+                if origins[origin] == nil then origins[origin] = key
+                elseif origins[origin] ~= key then origins[origin] = false end
+            elseif origin and self:Kind(entry) == "species" then cards[#cards + 1] = {entry=entry,key=key,origin=origin} end
+            if entry.specimen and ns.Number(entry.weight) and ns.Read(entry.fish, "string") then
+                local weightKey = ns.ID(entry.fish, entry.weight)
+                if self:CatchKey(entry) then
+                    if weights[weightKey] == nil then weights[weightKey] = key
+                    elseif weights[weightKey] ~= key then weights[weightKey] = false end
+                elseif self:Kind(entry) == "specimenBest" then archives[#archives + 1] = {entry=entry,key=key,weightKey=weightKey} end
+            end
+        end
+    end
+    for _, card in ipairs(cards) do
+        local key = origins[card.origin]
+        if key then
+            groups[key][#groups[key] + 1] = card.entry
+            groups[card.key] = nil
+        end
+    end
+    -- A saved specimen maximum adds no separate story when one dated specimen
+    -- uniquely accounts for that fish/weight. Ambiguous archival maxima stay separate.
+    for _, archive in ipairs(archives) do
+        local key = weights[archive.weightKey]
+        if key then groups[key][#groups[key] + 1] = archive.entry; groups[archive.key] = nil end
+    end
+    local result = {}
+    for _, key in ipairs(order) do if groups[key] then result[#result + 1] = self:Merge(groups[key]) end end
+    return result
+end
+function Writer:LabelDuration(seconds)
+    local minutes = math.floor(math.max(0, N(seconds)) / 60)
+    if minutes < 1 then return "<1 min" end
+    if minutes < 60 then return minutes .. " min" end
+    local hours, remainder = math.floor(minutes / 60), minutes % 60
+    return hours .. " hr" .. (remainder > 0 and (" " .. remainder .. " min") or "")
+end
+function Writer:Label(entry)
+    -- Labels are presentation only. Keep Describe and the original Detail facts
+    -- unchanged: StoryWeaver seeds, templates and narrative slots depend on them.
+    local kind, h = self:Kind(entry), T(entry.highlights)
+    local location = ns.Text(entry.zone or entry.spot or h.zone or h.sub, "Unknown waters")
+    if location == "unknown waters" or location:find("^a%d+$") then location = "Unknown waters" end
+    local fish = ns.Text(entry.fish or h.biggestName, "Fish")
+    if fish:find("^fish #%d") then fish = "Fish" end
+    local weight = ns.Number(entry.weight or h.biggest)
+    local catch = fish .. (weight and weight > 0 and (" (" .. ns.Weight(weight) .. ")") or "")
+    if kind == "session" then
+        local fields = { N(entry.count or h.count) .. " fish" }
+        if ns.Number(entry.duration or h.duration) then fields[#fields + 1] = self:LabelDuration(entry.duration or h.duration) end
+        if entry.fish or h.biggestName or (weight and weight > 0) then fields[#fields + 1] = "largest " .. catch end
+        local specimens = N(entry.specimens or h.specimens)
+        if specimens > 0 then fields[#fields + 1] = specimens .. (specimens == 1 and " specimen" or " specimens") end
+        return "Fishing Session - " .. location .. ": " .. table.concat(fields, ", ")
+    end
+    if kind == "bounty" or kind == "match" then
+        local fields = {}
+        local place, players, score, count = N(entry.place), N(entry.players or h.players), ns.Number(entry.score), N(entry.count or h.count)
+        if place > 0 then fields[#fields + 1] = "#" .. place .. (players > 0 and (" of " .. players) or "") end
+        if score then fields[#fields + 1] = "score " .. score end
+        if count > 0 then fields[#fields + 1] = count .. " fish" end
+        if #fields == 0 then fields[1] = "completed" end
+        local label = "Fishing Match"
+        if kind == "bounty" then
+            label = (({ day = "Daily", week = "Weekly", month = "Monthly" })[entry.bounty] or "Fishing") .. " Bounty"
+        end
+        return label .. " - " .. location .. ": " .. table.concat(fields, ", ")
+    end
+    if kind == "season" then
+        local fields = {}
+        if N(h.records) > 0 then fields[#fields + 1] = h.records .. (h.records == 1 and " record" or " records") end
+        if N(h.kings) > 0 then fields[#fields + 1] = h.kings .. (h.kings == 1 and " crown" or " crowns") end
+        if N(h.xp) > 0 then fields[#fields + 1] = h.xp .. " XP" end
+        return "Fishing Season - " .. (h.season and tostring(h.season) or location) .. ": "
+            .. (#fields > 0 and table.concat(fields, ", ") or "completed")
+    end
+    local labels = { personal = "Personal Best", specimen = "Rare Specimen", specimenBest = "Rare Specimen",
+        species = "New Species", catch = "Fishing Catch" }
+    local label = labels[kind] or "Fishing"
+    if kind == "record" then label = entry.record == "season" and "Season Record" or "Spot Record" end
+    local flags = T(entry.milestones)
+    if flags.spot and flags.season then label = "Spot & Season Record" end
+    if flags.pb and kind ~= "personal" then label = label .. " (PB)" end
+    if flags.specimen and kind == "record" then label = label .. " (Rare Specimen)" end
+    if flags.species and kind ~= "species" then label = label .. " (New Species)" end
+    return label .. " - " .. location .. ": " .. catch
+end
+function Writer:OnInit()
+    local window = AutoBiographer_EventWindow
+    if not window or type(window.UpdateDetails) ~= "function" then
+        ns.Warn("Fishing Log detail header", "UpdateDetails is unavailable; keeping the upstream header")
+        return
+    end
+    ns.hooks.FishingLogHeader = ns.Call("Fishing Log detail header hook", hooksecurefunc, window, "UpdateDetails",
+        ns.Safe("Fishing Log detail header", function(panel)
+            if not panel or not ns.Read(panel.EntriesByEventIndex, "table") then return end
+            local index = ns.Number(panel.SelectedEventIndex)
+            local selected = index and panel.EntriesByEventIndex[index]
+            if not ns.Read(selected, "table") or not self:Detail(selected.Event) then return end
+            local title = panel.DetailsTitle
+            if not title or type(title.GetText) ~= "function" or type(title.SetText) ~= "function" then
+                ns.Warn("Fishing Log detail header", "DetailsTitle is unavailable; keeping the upstream header")
+                return
+            end
+            local ok, text = ns.Call("read detail header", title.GetText, title)
+            if ok and ns.Read(text, "string") then
+                -- Preserve upstream date formatting, selection, filters and category tables.
+                local suffix = text:match("^Custom events(%s+|.*)$")
+                if suffix then ns.Call("set detail header", title.SetText, title, "Fishing Log" .. suffix) end
+            end
+        end))
+end
+function Writer:Rewrite()
+    local rewritten = 0
+    local events, details, owners, remove = self:Events() or {}, {}, {}, {}
+    for index, event in ipairs(events) do
+        local detail = self:Detail(event)
+        if detail then
+            details[#details + 1] = detail
+            for _, id in ipairs(self:IDs(detail)) do owners[id] = index end
+        end
+    end
+    for _, detail in ipairs(self:Group(details, true)) do
+        local first
+        for _, id in ipairs(self:IDs(detail)) do
+            local index = owners[id]
+            if index and (not first or index < first) then first = index end
+        end
+        local event = first and events[first]
+        if event then
+            for _, id in ipairs(self:IDs(detail)) do
+                local index = owners[id]
+                if index and index ~= first then remove[index] = true end
+                ns.character.synced[id] = true
+            end
+            detail.id = event.ABFL.ID
+            local text = self:Label(detail)
+            if event.Text ~= text then rewritten = rewritten + 1 end
+            event.Text, event.ABFL.Detail, event.ABFL.IDs = text, detail, ns.Copy(self:IDs(detail))
+            event.ABFL.Category, event.ABFL.LabelVersion = detail.category, 1
+        end
+    end
+    for i = #events, 1, -1 do if remove[i] then table.remove(events, i); rewritten = rewritten + 1 end end
     self.cache = nil
     ns.RefreshStories()
     -- Leave existing drafts and saved tales alone. The memory list rebuilds on reopening the panel.
@@ -207,9 +396,16 @@ function Writer:Existing()
     local events = self:Events() or {}
     if self.cache and self.cache.events == events and self.cache.count == #events then return self.cache.ids end
     local existing = {}
+    self.catchEvents = {}
     for _, event in ipairs(events) do
         if ns.Read(event, "table") and ns.Read(event.ABFL, "table") and event.ABFL.Version == 1 then
-            if ns.Read(event.ABFL.ID, "string") then existing[event.ABFL.ID] = true end
+            local detail = self:Detail(event)
+            if detail then
+                existing[event.ABFL.ID] = event
+                for _, id in ipairs(self:IDs(detail)) do existing[id] = event end
+                local key = self:CatchKey(detail)
+                if key then self.catchEvents[key] = event end
+            end
         end
     end
     self.cache = { events = events, count = #events, ids = existing }
@@ -224,10 +420,10 @@ function Writer:Write(entry, existing)
     end
     local stamp = entry.at and entry.at > 0 and entry.at or ns.Now()
     if not self:Eligible(entry) then return false end
-    local text = self:Describe(entry)
+    local text = self:Label(entry)
     local ok, event = ns.Call("CustomEvent.New", factory and factory.New, stamp, entry.coordinates, text)
     if not ok or not ns.Read(event, "table") then return false end
-    event.ABFL = { Version = 1, ProseVersion = 2, ID = entry.id, Category = entry.category, Detail = ns.Copy(entry) }
+    event.ABFL = { Version = 1, LabelVersion = 1, ID = entry.id, IDs = ns.Copy(self:IDs(entry)), Category = entry.category, Detail = ns.Copy(entry) }
     event.ZoneName, event.SubZoneName = entry.zone, entry.spot
     local previousCount = #controller.CharacterData.Events
     local added = ns.Call("Controller.AddEvent", controller.AddEvent, controller, event)
@@ -237,8 +433,9 @@ function Writer:Write(entry, existing)
         if controller.CharacterData.Events[index] == event then inserted = true; break end
     end
     if inserted then
-        ns.character.synced[entry.id] = true
-        existing[entry.id] = true
+        for _, id in ipairs(self:IDs(entry)) do ns.character.synced[id] = true; existing[id] = event end
+        local key = self:CatchKey(entry)
+        if key then self.catchEvents[key] = event end
         if self.cache and self.cache.events == controller.CharacterData.Events then self.cache.count = #controller.CharacterData.Events end
         ns.character.count = ns.character.count + 1
         return true
@@ -250,10 +447,21 @@ function Writer:Sync(dryrun, live, scope)
     local entries = ns.Source:Collect(scope)
     if live then for _, entry in ipairs(live) do entries[#entries + 1] = entry end end
     local existing, counts, pending, seen = self:Existing(), {}, {}, {}
-    for _, entry in ipairs(entries) do
+    local updated = false
+    for _, entry in ipairs(self:Group(entries)) do
         if not seen[entry.id] and ns.db.filters[entry.category] and self:Eligible(entry) then
             seen[entry.id] = true
-            if not existing[entry.id] and not ns.character.synced[entry.id] then
+            local retained = existing[entry.id] or self.catchEvents[self:CatchKey(entry)]
+            for _, id in ipairs(self:IDs(entry)) do retained = retained or existing[id] end
+            if retained and not dryrun then
+                local merged = self:Merge({ self:Detail(retained), entry })
+                merged.id = retained.ABFL.ID
+                retained.ABFL.Detail, retained.ABFL.IDs = merged, ns.Copy(self:IDs(merged))
+                retained.ABFL.Category = merged.category
+                retained.Text = self:Label(merged)
+                for _, id in ipairs(self:IDs(merged)) do ns.character.synced[id] = true end
+                updated = true
+            elseif not retained and not ns.character.synced[entry.id] then
                 counts[entry.category] = (counts[entry.category] or 0) + 1
                 pending[#pending + 1] = entry
             end
@@ -266,7 +474,7 @@ function Writer:Sync(dryrun, live, scope)
     if dryrun then
         ns.Print("Dry run: " .. #pending .. " new entries; no SavedVariables changed.")
         for category, count in pairs(counts) do ns.Print(category .. ": " .. count) end
-        for i = 1, math.min(5, #pending) do ns.Print("Preview: " .. self:Describe(pending[i])) end
+        for i = 1, math.min(5, #pending) do ns.Print("Preview: " .. self:Label(pending[i])) end
         return #pending
     end
     -- Repair a missing bridge ledger from event provenance, but never during dry-run.
@@ -275,6 +483,22 @@ function Writer:Sync(dryrun, live, scope)
     for _ in pairs(ns.character.synced) do ns.character.count = ns.character.count + 1 end
     local written = 0
     for _, entry in ipairs(pending) do if self:Write(entry, existing) then written = written + 1 end end
-    if written > 0 then ns.RefreshStories() end
+    if written > 0 or updated then ns.RefreshStories() end
     return written
+end
+function Writer:OwnedCount()
+    local count = 0
+    for _, event in ipairs(self:Events() or {}) do if self:Detail(event) then count = count + 1 end end
+    return count
+end
+function Writer:Purge()
+    ns.cancelLoginSync = true
+    ns.Source:CancelPending()
+    local events, removed = self:Events() or {}, 0
+    for i = #events, 1, -1 do
+        if self:Detail(events[i]) then table.remove(events, i); removed = removed + 1 end
+    end
+    ns.character.synced, ns.character.count, self.cache = {}, 0, nil
+    ns.RefreshStories()
+    return removed
 end

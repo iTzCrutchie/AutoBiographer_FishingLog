@@ -66,5 +66,7 @@ end
 function ns.RefreshStories()
     if ns.Stories then ns.Stories.memoryCache = setmetatable({}, { __mode = "k" }) end
     local sw = AutoBiographer_StoryWeaver
-    if sw and sw.Weaver then ns.Call("StoryWeaver.Weaver.Invalidate", sw.Weaver.Invalidate) end
+    if type(sw) == "table" and type(sw.Weaver) == "table" and type(sw.Weaver.Invalidate) == "function" then
+        ns.Call("StoryWeaver.Weaver.Invalidate", sw.Weaver.Invalidate)
+    end
 end

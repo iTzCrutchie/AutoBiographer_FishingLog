@@ -78,7 +78,7 @@ function Stories:Memory(event, memory)
         if i == 1 and tale then chosenTitle = tale.Title end
     end
     local enriched = { Title = chosenTitle, Suggestions = suggestions, Timestamp = event.Timestamp,
-        Description = description, SubType = event.SubType, Category = "Fishing" }
+        Description = ns.Writer:Label(detail), SubType = event.SubType, Category = "Fishing" }
     self.memoryCache[event] = { signature = signature, memory = enriched }
     return ns.Copy(enriched)
 end
@@ -105,8 +105,9 @@ function Stories:InstallMemories()
     self.memoriesInstalled, ns.hooks.CampfireMemories = true, true
 end
 function Stories:OnInit()
-    self:InstallMemories()
     local sw = AutoBiographer_StoryWeaver
+    if type(sw) ~= "table" or sw.Disabled then return end
+    self:InstallMemories()
     if type(sw) ~= "table" or type(sw.ArcKinds) ~= "table" or type(sw.ArcLabels) ~= "table"
         or type(sw.ArcShortLabels) ~= "table" or not sw.Arcs or type(sw.Arcs.Detectors) ~= "table"
         or not sw.Grammar or type(sw.Grammar.Kinds) ~= "table" or not sw.Weaver
@@ -158,4 +159,25 @@ function Stories:OnInit()
     sw.ArcKinds[#sw.ArcKinds + 1] = KIND
     ns.hooks.StoryWeaver = true
     ns.RefreshStories()
+end
+function Stories:Preview()
+    local sw = AutoBiographer_StoryWeaver
+    if type(sw) ~= "table" or sw.Disabled or not ns.hooks.StoryWeaver then
+        ns.Print("StoryWeaver must be installed and enabled for woven fishing tale previews.")
+        return
+    end
+    local entries = {}
+    for index, event in ipairs(ns.Writer:Events() or {}) do
+        if ns.Writer:Detail(event) then entries[#entries + 1] = { Event = event, Index = index, Time = event.Timestamp } end
+    end
+    local arcs, shown = self:Detect(entries), 0
+    for _, arc in ipairs(arcs) do
+        if shown >= 3 then break end
+        local ok, tale = ns.Call("StoryWeaver preview", sw.Weaver and sw.Weaver.Weave, arc, ns.Seed(arc.Key), nil, {}, {})
+        if ok and type(tale) == "table" and ns.Read(tale.Text, "string") then
+            shown = shown + 1
+            ns.Print(tale.Title .. ": " .. tale.Text)
+        end
+    end
+    if shown == 0 then ns.Print("No fishing tales to preview yet. Sync some fishing memories or enable their story filters first.") end
 end

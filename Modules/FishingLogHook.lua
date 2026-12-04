@@ -41,7 +41,6 @@ function Source:Collect(scope)
     -- Copy before formatting: no reference into the source can escape into AB's saved events.
     if not ns.Read(TheFishingLogChar, "table") or not ns.Read(TheFishingLogChar.profile, "table")
         or not ns.Read(TheFishingLogDB, "table") then
-        ns.Warn("The Fishing Log storage", "expected character/profile tables are unavailable")
         return {}
     end
     local original, account = TheFishingLogChar, TheFishingLogDB
@@ -183,7 +182,28 @@ function Source:Collect(scope)
     return entries
 end
 function Source:Sync(live, scope)
-    if ns.ready then ns.Writer:Sync(false, live, scope) end
+    if not ns.ready then return end
+    local entries = self:Collect(scope)
+    if live then for _, entry in ipairs(live) do entries[#entries + 1] = entry end end
+    self.pending = self.pending or {}
+    for _, entry in ipairs(entries) do self.pending[#self.pending + 1] = entry end
+    if self.queued then return end
+    self.queued = true
+    if C_Timer and type(C_Timer.After) == "function" then
+        local batch = self.pending
+        local ok = ns.Call("catch coalescing timer", C_Timer.After, 0.2, ns.Safe("catch coalescing", function()
+            if self.pending == batch then self:Flush() end
+        end))
+        if not ok then self:Flush() end
+    else self:Flush() end
+end
+function Source:Flush()
+    local entries = self.pending
+    self.pending, self.queued = nil, false
+    if entries and ns.ready then ns.Writer:Sync(false, entries) end
+end
+function Source:CancelPending()
+    self.pending, self.queued = nil, false
 end
 function Source:Catch(c)
     if not ns.Read(c, "table") or self.seenCatches[c] then return end
@@ -228,7 +248,7 @@ function Source:OnInit()
         elseif target == "CheckBountyRewards" then
             local previous = ""
             callback = function()
-                local results = mf.cdb and mf.cdb.profile and mf.cdb.profile.bountyRewardResults
+                local results = Table(Table(Table(mf.cdb).profile).bountyRewardResults)
                 local fields = {}
                 for _, kind in ipairs({ "day", "week", "month" }) do
                     local r = results and results[kind]
@@ -242,4 +262,6 @@ function Source:OnInit()
             ns.hooks[target] = ns.Call("hook " .. target, hooksecurefunc, mf, target, ns.Safe(target, callback))
         else ns.Warn("hook " .. target, "missing; historical sync is still available") end
     end
+    -- Logout cannot wait for a timer; TFL's session finalizer has already run.
+    ns.Call("logout fishing flush", mf.On, mf, "PLAYER_LOGOUT", ns.Safe("logout fishing flush", function() self:Flush() end))
 end

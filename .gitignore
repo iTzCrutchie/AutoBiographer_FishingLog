@@ -1,5 +1,11 @@
+# Ignore non tga media files
 /Media/*.webp
 /Media/*.png
 /Media/*.jpg
+
+# Ignore Template modules that provide a base template for new modules in the future
 /Modules/Template.lua
+
+# Ignore the Tests folder and any other ai agent tools needed for testing
 Tests/
+AGENTS.md
