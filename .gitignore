@@ -1,0 +1,5 @@
+/Media/*.webp
+/Media/*.png
+/Media/*.jpg
+/Modules/Template.lua
+/Tests
